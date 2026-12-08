@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.example.photoselect.data.exif.ExifReader
+import com.example.photoselect.data.exif.XmpWriter
 import com.example.photoselect.data.model.MediaFile
 import com.example.photoselect.data.model.MediaGroup
 import com.example.photoselect.util.MimeTypeUtils
@@ -60,14 +62,14 @@ class SafRepository {
         val emitBatch = {
             if (mediaFiles.size - lastEmittedCount >= 30 || mediaFiles.size < 30) {
                 lastEmittedCount = mediaFiles.size
-                val groups = buildMediaGroupsUnsorted(mediaFiles, primaryExtensions, rawExtensions)
+                val groups = buildMediaGroupsUnsorted(context, mediaFiles, primaryExtensions, rawExtensions)
                 onBatchLoaded(groups)
             }
         }
 
         scanDocumentDirectory(rootDoc, mediaFiles, skipTrash = true, onProgress = onProgress, onBatchUpdate = emitBatch)
 
-        val finalGroups = buildMediaGroupsSorted(mediaFiles, primaryExtensions, rawExtensions)
+        val finalGroups = buildMediaGroupsSorted(context, mediaFiles, primaryExtensions, rawExtensions)
         onBatchLoaded(finalGroups)
         return@withContext finalGroups
     }
@@ -76,6 +78,7 @@ class SafRepository {
      * 読み込んだファイル群をベース名（拡張子を除いた名前）でグループ化します（ソートなし）。
      */
     private fun buildMediaGroupsUnsorted(
+        context: Context,
         mediaFiles: List<MediaFile>,
         primaryExtensions: Set<String>,
         rawExtensions: Set<String>
@@ -108,15 +111,18 @@ class SafRepository {
                 }
             }
 
-            result.add(
-                MediaGroup(
-                    baseName = baseName,
-                    primaryFile = primary,
-                    rawFile = raw,
-                    videoFile = video,
-                    otherFiles = others
-                )
+            val tempGroup = MediaGroup(
+                baseName = baseName,
+                primaryFile = primary,
+                rawFile = raw,
+                videoFile = video,
+                otherFiles = others
             )
+
+            // EXIF から Rating を読み込み
+            val rating = ExifReader.readExif(context, tempGroup).rating
+
+            result.add(tempGroup.copy(rating = rating))
         }
 
         return result
@@ -126,11 +132,27 @@ class SafRepository {
      * グループ化したメディア群を最終更新日時の降順でソートします。
      */
     private fun buildMediaGroupsSorted(
+        context: Context,
         mediaFiles: List<MediaFile>,
         primaryExtensions: Set<String>,
         rawExtensions: Set<String>
     ): List<MediaGroup> {
-        return buildMediaGroupsUnsorted(mediaFiles, primaryExtensions, rawExtensions).sortedByDescending { it.lastModified }
+        return buildMediaGroupsUnsorted(context, mediaFiles, primaryExtensions, rawExtensions).sortedByDescending { it.lastModified }
+    }
+
+    /**
+     * 指定されたメディアグループの EXIF に Rating を書き込みます。
+     */
+    suspend fun updateGroupRating(context: Context, group: MediaGroup, rating: Int): Boolean = withContext(Dispatchers.IO) {
+        var success = false
+        val targetFiles = listOfNotNull(group.primaryFile, group.rawFile).ifEmpty { group.allFiles }
+        for (file in targetFiles) {
+            val uri = file.uri ?: continue
+            if (XmpWriter.writeRatingToUri(context, uri, rating)) {
+                success = true
+            }
+        }
+        success
     }
 
     /**
@@ -180,7 +202,7 @@ class SafRepository {
 
         scanDocumentDirectory(trashDir, mediaFiles)
 
-        return@withContext buildMediaGroupsSorted(mediaFiles, primaryExtensions, rawExtensions)
+        return@withContext buildMediaGroupsSorted(context, mediaFiles, primaryExtensions, rawExtensions)
     }
 
     /**

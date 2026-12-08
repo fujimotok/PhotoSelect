@@ -19,7 +19,8 @@ data class MediaGroup(
     val primaryFile: MediaFile? = null,
     val rawFile: MediaFile? = null,
     val videoFile: MediaFile? = null,
-    val otherFiles: List<MediaFile> = emptyList()
+    val otherFiles: List<MediaFile> = emptyList(),
+    val rating: Int = 0,
 ) {
     /** RAWファイルがペアとして存在するかどうか */
     val hasRaw: Boolean

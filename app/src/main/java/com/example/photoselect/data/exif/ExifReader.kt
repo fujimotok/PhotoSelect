@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.example.photoselect.data.model.MediaGroup
+import java.io.File
 import java.io.InputStream
 
 /**
@@ -34,9 +35,34 @@ object ExifReader {
      */
     fun readExifFromUri(context: Context, uri: Uri): ExifMetadata {
         return try {
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
+            val scheme = uri.scheme
+            val path = uri.path
+            if (scheme == "file" && path != null) {
+                readExifFromFile(File(path))
+            } else if (path != null && File(path).exists()) {
+                readExifFromFile(File(path))
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                    parseExifFromStream(inputStream)
+                } ?: ExifMetadata()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            ExifMetadata()
+        }
+    }
+
+    /**
+     * [File] から EXIF メタデータを解析します。
+     *
+     * @param file 対象の [File]
+     * @return 解析された [ExifMetadata]
+     */
+    fun readExifFromFile(file: File): ExifMetadata {
+        return try {
+            file.inputStream().use { inputStream ->
                 parseExifFromStream(inputStream)
-            } ?: ExifMetadata()
+            }
         } catch (e: Exception) {
             e.printStackTrace()
             ExifMetadata()
@@ -87,6 +113,21 @@ object ExifReader {
         val dateTime = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
             ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
 
+        // レーティング
+        var rating = 0
+        val xmpString: String? = exif.getAttribute(ExifInterface.TAG_XMP)
+        if (xmpString != null) {
+            val attrMatch = Regex("""xmp:Rating\s*=\s*["'](-?\d+)["']""").find(xmpString)
+            if (attrMatch != null) {
+                rating = attrMatch.groupValues[1].toIntOrNull() ?: 0
+            }
+
+            val elemMatch = Regex("""<xmp:Rating\s*>\s*(-?\d+)\s*</xmp:Rating>""").find(xmpString)
+            if (elemMatch != null) {
+                rating = elemMatch.groupValues[1].toIntOrNull() ?: 0
+            }
+        }
+
         return ExifMetadata(
             make = make,
             model = model,
@@ -98,6 +139,7 @@ object ExifReader {
             width = width,
             height = height,
             dateTime = dateTime,
+            rating = rating
         )
     }
 
@@ -110,12 +152,21 @@ object ExifReader {
      */
     fun readThumbnailBitmap(context: Context, uri: Uri): Bitmap? {
         return try {
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val exif = ExifInterface(inputStream)
-                if (exif.hasThumbnail()) {
-                    exif.thumbnailBitmap
-                } else {
-                    null
+            val scheme = uri.scheme
+            val path = uri.path
+            if ((scheme == "file" || scheme == null) && path != null && File(path).exists()) {
+                File(path).inputStream().use { inputStream ->
+                    val exif = ExifInterface(inputStream)
+                    if (exif.hasThumbnail()) exif.thumbnailBitmap else null
+                }
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                    val exif = ExifInterface(inputStream)
+                    if (exif.hasThumbnail()) {
+                        exif.thumbnailBitmap
+                    } else {
+                        null
+                    }
                 }
             }
         } catch (e: Exception) {

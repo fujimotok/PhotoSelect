@@ -97,6 +97,8 @@ import com.example.photoselect.data.exif.ExifThumbnailFetcher
 import com.example.photoselect.data.model.MediaGroup
 import com.example.photoselect.ui.components.BadgeChip
 import com.example.photoselect.ui.components.MoveToTrashConfirmationDialog
+import com.example.photoselect.ui.components.RatingBadgeChip
+import com.example.photoselect.ui.components.RatingPickerDialog
 import kotlinx.coroutines.launch
 
 /**
@@ -118,6 +120,7 @@ fun GalleryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    var ratingGroupToEdit by remember { mutableStateOf<MediaGroup?>(null) }
 
     BackHandler(enabled = drawerState.isOpen || uiState.isSelectionMode || uiState.showTrashScreen) {
         if (drawerState.isOpen) {
@@ -411,6 +414,26 @@ fun GalleryScreen(
                                     onClick = { viewModel.setFilter(GalleryFilter.RAW_AVAILABLE) },
                                     label = { Text("RAW Only") }
                                 )
+                                FilterChip(
+                                    selected = uiState.filterOption == GalleryFilter.RATING_5,
+                                    onClick = { viewModel.setFilter(GalleryFilter.RATING_5) },
+                                    label = { Text("★5") }
+                                )
+                                FilterChip(
+                                    selected = uiState.filterOption == GalleryFilter.RATING_4_PLUS,
+                                    onClick = { viewModel.setFilter(GalleryFilter.RATING_4_PLUS) },
+                                    label = { Text("★4+") }
+                                )
+                                FilterChip(
+                                    selected = uiState.filterOption == GalleryFilter.RATING_3_PLUS,
+                                    onClick = { viewModel.setFilter(GalleryFilter.RATING_3_PLUS) },
+                                    label = { Text("★3+") }
+                                )
+                                FilterChip(
+                                    selected = uiState.filterOption == GalleryFilter.UNRATED,
+                                    onClick = { viewModel.setFilter(GalleryFilter.UNRATED) },
+                                    label = { Text("Unrated") }
+                                )
                             }
 
                             var showSortMenu by remember { mutableStateOf(false) }
@@ -464,6 +487,20 @@ fun GalleryScreen(
                                         text = { Text("Size: Smallest First") },
                                         onClick = {
                                             viewModel.setSort(GallerySort.SIZE_ASC)
+                                            showSortMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Rating: Highest First") },
+                                        onClick = {
+                                            viewModel.setSort(GallerySort.RATING_DESC)
+                                            showSortMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Rating: Lowest First") },
+                                        onClick = {
+                                            viewModel.setSort(GallerySort.RATING_ASC)
                                             showSortMenu = false
                                         }
                                     )
@@ -561,6 +598,9 @@ fun GalleryScreen(
                                             },
                                             onCardLongClick = {
                                                 viewModel.onItemLongClick(group)
+                                            },
+                                            onRatingClick = {
+                                                ratingGroupToEdit = group
                                             }
                                         )
                                     }
@@ -573,6 +613,16 @@ fun GalleryScreen(
                                 selectedCount = uiState.selectedGroups.size,
                                 onConfirm = { viewModel.confirmDeleteSelected() },
                                 onDismiss = { viewModel.dismissDeleteDialog() }
+                            )
+                        }
+
+                        ratingGroupToEdit?.let { groupToEdit ->
+                            RatingPickerDialog(
+                                currentRating = groupToEdit.rating,
+                                onRatingSelected = { newRating ->
+                                    viewModel.updateMediaGroupRating(groupToEdit, newRating)
+                                },
+                                onDismiss = { ratingGroupToEdit = null }
                             )
                         }
                     }
@@ -824,7 +874,8 @@ fun MediaGroupGridItem(
     isSelected: Boolean,
     selectionIndex: Int?,
     onCardClick: () -> Unit,
-    onCardLongClick: () -> Unit
+    onCardLongClick: () -> Unit,
+    onRatingClick: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -879,6 +930,18 @@ fun MediaGroupGridItem(
                 if (group.isVideo) {
                     BadgeChip(text = "VIDEO", containerColor = MaterialTheme.colorScheme.secondaryContainer)
                 }
+            }
+
+            // Rating Badge at Bottom Right (above title or aligned)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 4.dp, top = 4.dp)
+            ) {
+                RatingBadgeChip(
+                    rating = group.rating,
+                    onClick = onRatingClick
+                )
             }
 
             // Selection Indicator Badge at Top Right (Only shown when selected)

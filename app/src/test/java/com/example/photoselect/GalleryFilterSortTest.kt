@@ -12,7 +12,8 @@ class GalleryFilterSortTest {
         isVid: Boolean = false,
         hasRawFile: Boolean = false,
         modified: Long = 100L,
-        fileSize: Long = 1000L
+        fileSize: Long = 1000L,
+        rating: Int = 0
     ): MediaGroup {
         return MediaGroup(
             baseName = name,
@@ -36,7 +37,8 @@ class GalleryFilterSortTest {
                 extension = "ARW",
                 size = fileSize * 20,
                 lastModified = modified
-            )
+            ),
+            rating = rating
         )
     }
 
@@ -100,5 +102,38 @@ class GalleryFilterSortTest {
         assertEquals("A", sorted[0].baseName)
         assertEquals("B", sorted[1].baseName)
         assertEquals("C", sorted[2].baseName)
+    }
+
+    @Test
+    fun testFiltering_rating() {
+        val groups = listOf(
+            createMediaGroup("photo1", rating = 5),
+            createMediaGroup("photo2", rating = 3),
+            createMediaGroup("photo3", rating = 0)
+        )
+
+        val rating5 = groups.filter { it.rating == 5 }
+        assertEquals(1, rating5.size)
+        assertEquals("photo1", rating5[0].baseName)
+
+        val rating3Plus = groups.filter { it.rating >= 3 }
+        assertEquals(2, rating3Plus.size)
+
+        val unrated = groups.filter { it.rating == 0 }
+        assertEquals(1, unrated.size)
+        assertEquals("photo3", unrated[0].baseName)
+    }
+
+    @Test
+    fun testSorting_ratingDesc() {
+        val groups = listOf(
+            createMediaGroup("low", rating = 1),
+            createMediaGroup("high", rating = 5),
+            createMediaGroup("mid", rating = 3)
+        )
+        val sorted = groups.sortedWith(compareByDescending<MediaGroup> { it.rating }.thenByDescending { it.lastModified })
+        assertEquals("high", sorted[0].baseName)
+        assertEquals("mid", sorted[1].baseName)
+        assertEquals("low", sorted[2].baseName)
     }
 }

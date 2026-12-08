@@ -27,7 +27,8 @@ data class ExifMetadata(
     val focalLength: String? = null,
     val width: Int = 0,
     val height: Int = 0,
-    val dateTime: String? = null
+    val dateTime: String? = null,
+    val rating: Int = 0,
 ) {
     /**
      * 表示用のカメラ・メーカー整形名を取得します。

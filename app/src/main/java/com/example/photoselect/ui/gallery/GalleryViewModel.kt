@@ -36,7 +36,19 @@ enum class GalleryFilter {
     /** 動画のみ表示 */
     VIDEOS_ONLY,
     /** RAWペアが存在する項目のみ表示 */
-    RAW_AVAILABLE
+    RAW_AVAILABLE,
+    /** ★5 のみ表示 */
+    RATING_5,
+    /** ★4 以上を表示 */
+    RATING_4_PLUS,
+    /** ★3 以上を表示 */
+    RATING_3_PLUS,
+    /** ★2 以上を表示 */
+    RATING_2_PLUS,
+    /** ★1 以上を表示 */
+    RATING_1_PLUS,
+    /** 未評価のみ表示 */
+    UNRATED
 }
 
 /** ギャラリーソート条件 */
@@ -52,7 +64,11 @@ enum class GallerySort {
     /** ファイルサイズ（大きい順） */
     SIZE_DESC,
     /** ファイルサイズ（小さい順） */
-    SIZE_ASC
+    SIZE_ASC,
+    /** 評価が高い順 */
+    RATING_DESC,
+    /** 評価が低い順 */
+    RATING_ASC
 }
 
 /**
@@ -290,6 +306,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             GalleryFilter.PHOTOS_ONLY -> groups.filter { !it.isVideo }
             GalleryFilter.VIDEOS_ONLY -> groups.filter { it.isVideo }
             GalleryFilter.RAW_AVAILABLE -> groups.filter { it.hasRaw }
+            GalleryFilter.RATING_5 -> groups.filter { it.rating == 5 }
+            GalleryFilter.RATING_4_PLUS -> groups.filter { it.rating >= 4 }
+            GalleryFilter.RATING_3_PLUS -> groups.filter { it.rating >= 3 }
+            GalleryFilter.RATING_2_PLUS -> groups.filter { it.rating >= 2 }
+            GalleryFilter.RATING_1_PLUS -> groups.filter { it.rating >= 1 }
+            GalleryFilter.UNRATED -> groups.filter { it.rating == 0 }
         }
 
         return when (sort) {
@@ -299,6 +321,37 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             GallerySort.NAME_DESC -> filtered.sortedByDescending { it.baseName.lowercase() }
             GallerySort.SIZE_DESC -> filtered.sortedByDescending { group -> group.allFiles.sumOf { it.size } }
             GallerySort.SIZE_ASC -> filtered.sortedBy { group -> group.allFiles.sumOf { it.size } }
+            GallerySort.RATING_DESC -> filtered.sortedWith(compareByDescending<MediaGroup> { it.rating }.thenByDescending { it.lastModified })
+            GallerySort.RATING_ASC -> filtered.sortedWith(compareBy<MediaGroup> { it.rating }.thenByDescending { it.lastModified })
+        }
+    }
+
+    /** 指定されたメディアグループの EXIF Rating を更新し、UI状態に反映します */
+    fun updateMediaGroupRating(group: MediaGroup, rating: Int) {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val success = safRepository.updateGroupRating(context, group, rating)
+            if (success) {
+                _uiState.update { state ->
+                    val updatedRaw = state.rawMediaGroups.map { item ->
+                        if (item.baseName == group.baseName) {
+                            item.copy(rating = rating)
+                        } else {
+                            item
+                        }
+                    }
+                    val processed = applyFilterAndSort(updatedRaw, state.filterOption, state.sortOption)
+                    state.copy(
+                        rawMediaGroups = updatedRaw,
+                        mediaGroups = processed,
+                        infoMessage = "Rating updated to ★$rating"
+                    )
+                }
+            } else {
+                _uiState.update { state ->
+                    state.copy(errorMessage = "Failed to update EXIF rating")
+                }
+            }
         }
     }
 

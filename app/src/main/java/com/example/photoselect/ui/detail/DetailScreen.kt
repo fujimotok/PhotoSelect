@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +80,8 @@ import com.example.photoselect.data.exif.ExifReader
 import com.example.photoselect.data.model.MediaGroup
 import com.example.photoselect.ui.components.BadgeChip
 import com.example.photoselect.ui.components.MoveToTrashConfirmationDialog
+import com.example.photoselect.ui.components.RatingBadgeChip
+import com.example.photoselect.ui.components.RatingPickerDialog
 import com.example.photoselect.ui.gallery.GalleryViewModel
 import com.example.photoselect.util.FileShareHelper
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +120,18 @@ fun DetailScreen(
     }
 
     val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsState()
+
+    LaunchedEffect(uiState.infoMessage, uiState.errorMessage) {
+        uiState.infoMessage?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            viewModel.clearMessages()
+        }
+        uiState.errorMessage?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            viewModel.clearMessages()
+        }
+    }
     val coroutineScope = rememberCoroutineScope()
 
     val safeInitialIndex = initialIndex.coerceIn(0, displayedGroups.size - 1)
@@ -143,6 +159,7 @@ fun DetailScreen(
     var showShareMenu by remember { mutableStateOf(false) }
     var showBars by remember { mutableStateOf(true) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showRatingDialog by remember { mutableStateOf(false) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -283,22 +300,32 @@ fun DetailScreen(
                             tint = Color.White
                         )
                     }
-                    Column(
+                    Row(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 8.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = currentGroup.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${safeCurrentPage + 1} of ${displayedGroups.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.LightGray
+                        Column(
+                            modifier = Modifier.weight(1f, fill = true)
+                        ) {
+                            Text(
+                                text = currentGroup.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${safeCurrentPage + 1} of ${displayedGroups.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.LightGray
+                            )
+                        }
+                        RatingBadgeChip(
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp),
+                            rating = currentGroup.rating,
+                            onClick = { showRatingDialog = true }
                         )
                     }
                 }
@@ -427,6 +454,24 @@ fun DetailScreen(
                 exif = exifMetadata,
                 sheetState = sheetState,
                 onDismiss = { showExifSheet = false }
+            )
+        }
+
+        if (showRatingDialog) {
+            RatingPickerDialog(
+                currentRating = currentGroup.rating,
+                onRatingSelected = { newRating ->
+                    viewModel.updateMediaGroupRating(currentGroup, newRating)
+                    displayedGroups = displayedGroups.map { item ->
+                        if (item.baseName == currentGroup.baseName) {
+                            item.copy(rating = newRating)
+                        } else {
+                            item
+                        }
+                    }
+                    exifMetadata = exifMetadata.copy(rating = newRating)
+                },
+                onDismiss = { showRatingDialog = false }
             )
         }
 

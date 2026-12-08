@@ -37,4 +37,13 @@ class ExifMetadataTest {
         val meta2 = ExifMetadata()
         assertEquals("Unknown resolution", meta2.resolutionDisplay)
     }
+
+    @Test
+    fun rating_defaultAndValueCorrectly() {
+        val metaDefault = ExifMetadata()
+        assertEquals(0, metaDefault.rating)
+
+        val metaRated = ExifMetadata(rating = 5)
+        assertEquals(5, metaRated.rating)
+    }
 }
