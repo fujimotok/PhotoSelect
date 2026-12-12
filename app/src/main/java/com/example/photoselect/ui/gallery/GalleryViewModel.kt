@@ -209,14 +209,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isLoading = true,
-                    loadingProgress = 0f,
-                    loadingMessage = "Scanning files...",
+                    isLoading = false,
                     errorMessage = null
                 )
             }
             try {
-                var isFirstBatch = true
                 val groups = safRepository.loadMediaGroups(
                     getApplication(),
                     treeUri,
@@ -236,18 +233,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                             val validSelected = state.selectedGroups.filter { sel ->
                                 batchGroups.any { it.baseName == sel.baseName }
                             }
-                            val shouldStopLoading = isFirstBatch && batchGroups.isNotEmpty()
-                            if (shouldStopLoading) {
-                                isFirstBatch = false
-                            }
                             val processedGroups = applyFilterAndSort(batchGroups, state.filterOption, state.sortOption)
                             state.copy(
                                 rawMediaGroups = batchGroups,
                                 mediaGroups = processedGroups,
-                                selectedGroups = validSelected,
-                                isLoading = if (shouldStopLoading) false else state.isLoading,
-                                loadingProgress = if (shouldStopLoading) 1f else state.loadingProgress,
-                                loadingMessage = if (shouldStopLoading) "Complete" else state.loadingMessage
+                                selectedGroups = validSelected
                             )
                         }
                     }
@@ -315,15 +305,55 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
 
         return when (sort) {
-            GallerySort.DATE_DESC -> filtered.sortedByDescending { it.lastModified }
-            GallerySort.DATE_ASC -> filtered.sortedBy { it.lastModified }
-            GallerySort.NAME_ASC -> filtered.sortedBy { it.baseName.lowercase() }
-            GallerySort.NAME_DESC -> filtered.sortedByDescending { it.baseName.lowercase() }
-            GallerySort.SIZE_DESC -> filtered.sortedByDescending { group -> group.allFiles.sumOf { it.size } }
-            GallerySort.SIZE_ASC -> filtered.sortedBy { group -> group.allFiles.sumOf { it.size } }
-            GallerySort.RATING_DESC -> filtered.sortedWith(compareByDescending<MediaGroup> { it.rating }.thenByDescending { it.lastModified })
-            GallerySort.RATING_ASC -> filtered.sortedWith(compareBy<MediaGroup> { it.rating }.thenByDescending { it.lastModified })
+            GallerySort.DATE_DESC -> filtered.sortedWith(compareByDescending<MediaGroup> { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+            GallerySort.DATE_ASC -> filtered.sortedWith(compareBy<MediaGroup> { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+            GallerySort.NAME_ASC -> filtered.sortedWith(compareBy(naturalComparator) { it.baseName })
+            GallerySort.NAME_DESC -> filtered.sortedWith(compareBy(naturalComparator.reversed()) { it.baseName })
+            GallerySort.SIZE_DESC -> filtered.sortedWith(compareByDescending<MediaGroup> { group -> group.allFiles.sumOf { it.size } }.thenBy(naturalComparator) { it.baseName })
+            GallerySort.SIZE_ASC -> filtered.sortedWith(compareBy<MediaGroup> { group -> group.allFiles.sumOf { it.size } }.thenBy(naturalComparator) { it.baseName })
+            GallerySort.RATING_DESC -> filtered.sortedWith(compareByDescending<MediaGroup> { it.rating }.thenByDescending { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+            GallerySort.RATING_ASC -> filtered.sortedWith(compareBy<MediaGroup> { it.rating }.thenBy { it.lastModified }.thenBy(naturalComparator) { it.baseName })
         }
+    }
+
+    private val naturalComparator = Comparator<String> { s1, s2 ->
+        val chunks1 = splitChunks(s1)
+        val chunks2 = splitChunks(s2)
+        for (i in 0 until minOf(chunks1.size, chunks2.size)) {
+            val c1 = chunks1[i]
+            val c2 = chunks2[i]
+            val n1 = c1.toLongOrNull()
+            val n2 = c2.toLongOrNull()
+            val res = if (n1 != null && n2 != null) {
+                n1.compareTo(n2)
+            } else {
+                c1.compareTo(c2, ignoreCase = true)
+            }
+            if (res != 0) return@Comparator res
+        }
+        chunks1.size.compareTo(chunks2.size)
+    }
+
+    private fun splitChunks(s: String): List<String> {
+        val list = mutableListOf<String>()
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            val sb = StringBuilder()
+            if (c.isDigit()) {
+                while (i < s.length && s[i].isDigit()) {
+                    sb.append(s[i])
+                    i++
+                }
+            } else {
+                while (i < s.length && !s[i].isDigit()) {
+                    sb.append(s[i])
+                    i++
+                }
+            }
+            list.add(sb.toString())
+        }
+        return list
     }
 
     /** 指定されたメディアグループの EXIF Rating を更新し、UI状態に反映します */

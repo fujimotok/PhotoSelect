@@ -58,19 +58,28 @@ class SafRepository {
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext emptyList()
         val mediaFiles = mutableListOf<MediaFile>()
 
-        var lastEmittedCount = 0
-        val emitBatch = {
-            if (mediaFiles.size - lastEmittedCount >= 30 || mediaFiles.size < 30) {
-                lastEmittedCount = mediaFiles.size
-                val groups = buildMediaGroupsUnsorted(context, mediaFiles, primaryExtensions, rawExtensions)
-                onBatchLoaded(groups)
-            }
-        }
+        scanDocumentDirectory(rootDoc, mediaFiles, skipTrash = true, onProgress = onProgress)
 
-        scanDocumentDirectory(rootDoc, mediaFiles, skipTrash = true, onProgress = onProgress, onBatchUpdate = emitBatch)
+        mediaFiles.sortByDescending { it.lastModified }
 
         val finalGroups = buildMediaGroupsSorted(context, mediaFiles, primaryExtensions, rawExtensions)
-        onBatchLoaded(finalGroups)
+
+        val batchSize = 30
+        if (finalGroups.isNotEmpty()) {
+            val initialSize = minOf(batchSize, finalGroups.size)
+            onBatchLoaded(finalGroups.take(initialSize))
+
+            for (i in (batchSize * 2)..finalGroups.size step batchSize) {
+                yield()
+                onBatchLoaded(finalGroups.take(i))
+            }
+            if (finalGroups.size > initialSize) {
+                onBatchLoaded(finalGroups)
+            }
+        } else {
+            onBatchLoaded(emptyList())
+        }
+
         return@withContext finalGroups
     }
 

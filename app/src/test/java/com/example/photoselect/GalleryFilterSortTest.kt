@@ -92,6 +92,19 @@ class GalleryFilterSortTest {
     }
 
     @Test
+    fun testSorting_dateTieBreak() {
+        val groups = listOf(
+            createMediaGroup("B_file", modified = 100L),
+            createMediaGroup("A_file", modified = 100L),
+            createMediaGroup("C_file", modified = 100L)
+        )
+        val sorted = groups.sortedWith(compareByDescending<MediaGroup> { it.lastModified }.thenBy { it.baseName.lowercase() })
+        assertEquals("A_file", sorted[0].baseName)
+        assertEquals("B_file", sorted[1].baseName)
+        assertEquals("C_file", sorted[2].baseName)
+    }
+
+    @Test
     fun testSorting_nameAsc() {
         val groups = listOf(
             createMediaGroup("B"),
