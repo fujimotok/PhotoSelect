@@ -71,6 +71,16 @@ enum class GallerySort {
     RATING_ASC
 }
 
+/** ソート基準項目 */
+enum class SortField {
+    DATE, NAME, SIZE, RATING
+}
+
+/** ソート方向 */
+enum class SortDirection {
+    ASC, DESC
+}
+
 /**
  * ギャラリー画面全体のUI状態を保持するデータクラス
  */
@@ -84,6 +94,8 @@ data class GalleryUiState(
     val mediaGroups: List<MediaGroup> = emptyList(),
     val filterOption: GalleryFilter = GalleryFilter.ALL,
     val sortOption: GallerySort = GallerySort.DATE_DESC,
+    val sortField: SortField = SortField.DATE,
+    val sortDirection: SortDirection = SortDirection.DESC,
     val selectedGroups: List<MediaGroup> = emptyList(),
     val showDeleteConfirmDialog: Boolean = false,
     val showTrashScreen: Boolean = false,
@@ -279,9 +291,50 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     /** ソート条件を設定します */
     fun setSort(sort: GallerySort) {
+        val (field, dir) = when (sort) {
+            GallerySort.DATE_DESC -> SortField.DATE to SortDirection.DESC
+            GallerySort.DATE_ASC -> SortField.DATE to SortDirection.ASC
+            GallerySort.NAME_ASC -> SortField.NAME to SortDirection.ASC
+            GallerySort.NAME_DESC -> SortField.NAME to SortDirection.DESC
+            GallerySort.SIZE_DESC -> SortField.SIZE to SortDirection.DESC
+            GallerySort.SIZE_ASC -> SortField.SIZE to SortDirection.ASC
+            GallerySort.RATING_DESC -> SortField.RATING to SortDirection.DESC
+            GallerySort.RATING_ASC -> SortField.RATING to SortDirection.ASC
+        }
         _uiState.update { state ->
-            val processed = applyFilterAndSort(state.rawMediaGroups, state.filterOption, sort)
-            state.copy(sortOption = sort, mediaGroups = processed)
+            val processed = applyFilterAndSort(state.rawMediaGroups, state.filterOption, field, dir)
+            state.copy(sortField = field, sortDirection = dir, sortOption = sort, mediaGroups = processed)
+        }
+    }
+
+    /** ソート基準項目を設定します */
+    fun setSortField(field: SortField) {
+        _uiState.update { state ->
+            val processed = applyFilterAndSort(state.rawMediaGroups, state.filterOption, field, state.sortDirection)
+            state.copy(sortField = field, sortOption = getGallerySort(field, state.sortDirection), mediaGroups = processed)
+        }
+    }
+
+    /** ソート方向を設定します */
+    fun setSortDirection(direction: SortDirection) {
+        _uiState.update { state ->
+            val processed = applyFilterAndSort(state.rawMediaGroups, state.filterOption, state.sortField, direction)
+            state.copy(sortDirection = direction, sortOption = getGallerySort(state.sortField, direction), mediaGroups = processed)
+        }
+    }
+
+    /** ソート方向をトグルします */
+    fun toggleSortDirection() {
+        val newDir = if (_uiState.value.sortDirection == SortDirection.DESC) SortDirection.ASC else SortDirection.DESC
+        setSortDirection(newDir)
+    }
+
+    private fun getGallerySort(field: SortField, direction: SortDirection): GallerySort {
+        return when (field) {
+            SortField.DATE -> if (direction == SortDirection.DESC) GallerySort.DATE_DESC else GallerySort.DATE_ASC
+            SortField.NAME -> if (direction == SortDirection.DESC) GallerySort.NAME_DESC else GallerySort.NAME_ASC
+            SortField.SIZE -> if (direction == SortDirection.DESC) GallerySort.SIZE_DESC else GallerySort.SIZE_ASC
+            SortField.RATING -> if (direction == SortDirection.DESC) GallerySort.RATING_DESC else GallerySort.RATING_ASC
         }
     }
 
@@ -290,6 +343,26 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         groups: List<MediaGroup>,
         filter: GalleryFilter,
         sort: GallerySort
+    ): List<MediaGroup> {
+        val (field, dir) = when (sort) {
+            GallerySort.DATE_DESC -> SortField.DATE to SortDirection.DESC
+            GallerySort.DATE_ASC -> SortField.DATE to SortDirection.ASC
+            GallerySort.NAME_ASC -> SortField.NAME to SortDirection.ASC
+            GallerySort.NAME_DESC -> SortField.NAME to SortDirection.DESC
+            GallerySort.SIZE_DESC -> SortField.SIZE to SortDirection.DESC
+            GallerySort.SIZE_ASC -> SortField.SIZE to SortDirection.ASC
+            GallerySort.RATING_DESC -> SortField.RATING to SortDirection.DESC
+            GallerySort.RATING_ASC -> SortField.RATING to SortDirection.ASC
+        }
+        return applyFilterAndSort(groups, filter, field, dir)
+    }
+
+    /** フィルタおよびソート処理を適用します */
+    private fun applyFilterAndSort(
+        groups: List<MediaGroup>,
+        filter: GalleryFilter,
+        field: SortField,
+        direction: SortDirection
     ): List<MediaGroup> {
         val filtered = when (filter) {
             GalleryFilter.ALL -> groups
@@ -304,15 +377,35 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             GalleryFilter.UNRATED -> groups.filter { it.rating == 0 }
         }
 
-        return when (sort) {
-            GallerySort.DATE_DESC -> filtered.sortedWith(compareByDescending<MediaGroup> { it.lastModified }.thenBy(naturalComparator) { it.baseName })
-            GallerySort.DATE_ASC -> filtered.sortedWith(compareBy<MediaGroup> { it.lastModified }.thenBy(naturalComparator) { it.baseName })
-            GallerySort.NAME_ASC -> filtered.sortedWith(compareBy(naturalComparator) { it.baseName })
-            GallerySort.NAME_DESC -> filtered.sortedWith(compareBy(naturalComparator.reversed()) { it.baseName })
-            GallerySort.SIZE_DESC -> filtered.sortedWith(compareByDescending<MediaGroup> { group -> group.allFiles.sumOf { it.size } }.thenBy(naturalComparator) { it.baseName })
-            GallerySort.SIZE_ASC -> filtered.sortedWith(compareBy<MediaGroup> { group -> group.allFiles.sumOf { it.size } }.thenBy(naturalComparator) { it.baseName })
-            GallerySort.RATING_DESC -> filtered.sortedWith(compareByDescending<MediaGroup> { it.rating }.thenByDescending { it.lastModified }.thenBy(naturalComparator) { it.baseName })
-            GallerySort.RATING_ASC -> filtered.sortedWith(compareBy<MediaGroup> { it.rating }.thenBy { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+        return when (field) {
+            SortField.DATE -> {
+                if (direction == SortDirection.DESC) {
+                    filtered.sortedWith(compareByDescending<MediaGroup> { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+                } else {
+                    filtered.sortedWith(compareBy<MediaGroup> { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+                }
+            }
+            SortField.NAME -> {
+                if (direction == SortDirection.DESC) {
+                    filtered.sortedWith(compareBy(naturalComparator.reversed()) { it.baseName })
+                } else {
+                    filtered.sortedWith(compareBy(naturalComparator) { it.baseName })
+                }
+            }
+            SortField.SIZE -> {
+                if (direction == SortDirection.DESC) {
+                    filtered.sortedWith(compareByDescending<MediaGroup> { group -> group.allFiles.sumOf { it.size } }.thenBy(naturalComparator) { it.baseName })
+                } else {
+                    filtered.sortedWith(compareBy<MediaGroup> { group -> group.allFiles.sumOf { it.size } }.thenBy(naturalComparator) { it.baseName })
+                }
+            }
+            SortField.RATING -> {
+                if (direction == SortDirection.DESC) {
+                    filtered.sortedWith(compareByDescending<MediaGroup> { it.rating }.thenByDescending { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+                } else {
+                    filtered.sortedWith(compareBy<MediaGroup> { it.rating }.thenBy { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+                }
+            }
         }
     }
 

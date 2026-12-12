@@ -449,58 +449,39 @@ fun GalleryScreen(
                                     onDismissRequest = { showSortMenu = false }
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("Date: Newest First") },
+                                        text = { 
+                                            Text(if (uiState.sortDirection == SortDirection.DESC) "Direction: Descending 🔽" else "Direction: Ascending 🔼") 
+                                        },
                                         onClick = {
-                                            viewModel.setSort(GallerySort.DATE_DESC)
+                                            viewModel.toggleSortDirection()
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("${if (uiState.sortField == SortField.DATE) "✓ " else ""}Date Taken") },
+                                        onClick = {
+                                            viewModel.setSortField(SortField.DATE)
                                             showSortMenu = false
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Date: Oldest First") },
+                                        text = { Text("${if (uiState.sortField == SortField.NAME) "✓ " else ""}Filename") },
                                         onClick = {
-                                            viewModel.setSort(GallerySort.DATE_ASC)
+                                            viewModel.setSortField(SortField.NAME)
                                             showSortMenu = false
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Name: A to Z") },
+                                        text = { Text("${if (uiState.sortField == SortField.SIZE) "✓ " else ""}File Size") },
                                         onClick = {
-                                            viewModel.setSort(GallerySort.NAME_ASC)
+                                            viewModel.setSortField(SortField.SIZE)
                                             showSortMenu = false
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Name: Z to A") },
+                                        text = { Text("${if (uiState.sortField == SortField.RATING) "✓ " else ""}Rating") },
                                         onClick = {
-                                            viewModel.setSort(GallerySort.NAME_DESC)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Size: Largest First") },
-                                        onClick = {
-                                            viewModel.setSort(GallerySort.SIZE_DESC)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Size: Smallest First") },
-                                        onClick = {
-                                            viewModel.setSort(GallerySort.SIZE_ASC)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Rating: Highest First") },
-                                        onClick = {
-                                            viewModel.setSort(GallerySort.RATING_DESC)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Rating: Lowest First") },
-                                        onClick = {
-                                            viewModel.setSort(GallerySort.RATING_ASC)
+                                            viewModel.setSortField(SortField.RATING)
                                             showSortMenu = false
                                         }
                                     )
