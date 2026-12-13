@@ -3,6 +3,11 @@ package com.example.photoselect.ui.gallery
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -44,11 +50,14 @@ import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -95,6 +104,7 @@ import androidx.compose.material.icons.automirrored.filled.Help
 import com.github.fujimotok.photoselect.R
 import com.example.photoselect.data.exif.ExifThumbnailFetcher
 import com.example.photoselect.data.model.MediaGroup
+import com.example.photoselect.ui.calendar.MonthCalendarView
 import com.example.photoselect.ui.components.BadgeChip
 import com.example.photoselect.ui.components.MoveToTrashConfirmationDialog
 import com.example.photoselect.ui.components.RatingBadgeChip
@@ -121,6 +131,7 @@ fun GalleryScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var ratingGroupToEdit by remember { mutableStateOf<MediaGroup?>(null) }
+    var activeFilterTab by rememberSaveable { mutableStateOf<FilterTab?>(null) }
 
     BackHandler(enabled = drawerState.isOpen || uiState.isSelectionMode || uiState.showTrashScreen) {
         if (drawerState.isOpen) {
@@ -379,124 +390,35 @@ fun GalleryScreen(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    if (uiState.treeUri != null && !uiState.isLoading && uiState.rawMediaGroups.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                FilterChip(
-                                    selected = uiState.filterOption == GalleryFilter.ALL,
-                                    onClick = { viewModel.setFilter(GalleryFilter.ALL) },
-                                    label = { Text("All") }
-                                )
-                                FilterChip(
-                                    selected = uiState.filterOption == GalleryFilter.PHOTOS_ONLY,
-                                    onClick = { viewModel.setFilter(GalleryFilter.PHOTOS_ONLY) },
-                                    label = { Text("Photos") }
-                                )
-                                FilterChip(
-                                    selected = uiState.filterOption == GalleryFilter.VIDEOS_ONLY,
-                                    onClick = { viewModel.setFilter(GalleryFilter.VIDEOS_ONLY) },
-                                    label = { Text("Videos") }
-                                )
-                                FilterChip(
-                                    selected = uiState.filterOption == GalleryFilter.RAW_AVAILABLE,
-                                    onClick = { viewModel.setFilter(GalleryFilter.RAW_AVAILABLE) },
-                                    label = { Text("RAW Only") }
-                                )
-                                FilterChip(
-                                    selected = uiState.filterOption == GalleryFilter.RATING_5,
-                                    onClick = { viewModel.setFilter(GalleryFilter.RATING_5) },
-                                    label = { Text("★5") }
-                                )
-                                FilterChip(
-                                    selected = uiState.filterOption == GalleryFilter.RATING_4_PLUS,
-                                    onClick = { viewModel.setFilter(GalleryFilter.RATING_4_PLUS) },
-                                    label = { Text("★4+") }
-                                )
-                                FilterChip(
-                                    selected = uiState.filterOption == GalleryFilter.RATING_3_PLUS,
-                                    onClick = { viewModel.setFilter(GalleryFilter.RATING_3_PLUS) },
-                                    label = { Text("★3+") }
-                                )
-                                FilterChip(
-                                    selected = uiState.filterOption == GalleryFilter.UNRATED,
-                                    onClick = { viewModel.setFilter(GalleryFilter.UNRATED) },
-                                    label = { Text("Unrated") }
-                                )
-                            }
+                    FilterStatusBar(
+                        activeTab = activeFilterTab,
+                        onTabSelected = { tab ->
+                            activeFilterTab = if (activeFilterTab == tab) null else tab
+                        },
+                        uiState = uiState
+                    )
 
-                            var showSortMenu by remember { mutableStateOf(false) }
-                            Box {
-                                IconButton(onClick = { showSortMenu = true }) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Sort,
-                                        contentDescription = "Sort"
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false }
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { 
-                                            Text(if (uiState.sortDirection == SortDirection.DESC) "Direction: Descending 🔽" else "Direction: Ascending 🔼") 
-                                        },
-                                        onClick = {
-                                            viewModel.toggleSortDirection()
-                                        }
-                                    )
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text("${if (uiState.sortField == SortField.DATE) "✓ " else ""}Date Taken") },
-                                        onClick = {
-                                            viewModel.setSortField(SortField.DATE)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("${if (uiState.sortField == SortField.NAME) "✓ " else ""}Filename") },
-                                        onClick = {
-                                            viewModel.setSortField(SortField.NAME)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("${if (uiState.sortField == SortField.SIZE) "✓ " else ""}File Size") },
-                                        onClick = {
-                                            viewModel.setSortField(SortField.SIZE)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("${if (uiState.sortField == SortField.RATING) "✓ " else ""}Rating") },
-                                        onClick = {
-                                            viewModel.setSortField(SortField.RATING)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
+                    AnimatedVisibility(
+                        visible = activeFilterTab != null,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        InlineFilterPanel(
+                            activeTab = activeFilterTab,
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onClose = { activeFilterTab = null }
+                        )
                     }
 
+                    // Gallery grid container
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
                         when {
-                            uiState.isLoading -> {
+                            !uiState.isInitialized || uiState.isLoading -> {
                                 Box(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
@@ -517,7 +439,7 @@ fun GalleryScreen(
                                             )
                                         }
                                         Text(
-                                            text = uiState.loadingMessage,
+                                            text = if (!uiState.isInitialized) "Loading..." else uiState.loadingMessage,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * ルートフォルダ情報（名前・URI・アクティブフラグ）
@@ -89,6 +92,7 @@ data class GalleryUiState(
     val loadingProgress: Float = 0f,
     val loadingMessage: String = "Loading gallery...",
     val treeUri: Uri? = null,
+    val isInitialized: Boolean = false,
     val rootFolders: List<RootFolderInfo> = emptyList(),
     val rawMediaGroups: List<MediaGroup> = emptyList(),
     val mediaGroups: List<MediaGroup> = emptyList(),
@@ -96,6 +100,10 @@ data class GalleryUiState(
     val sortOption: GallerySort = GallerySort.DATE_DESC,
     val sortField: SortField = SortField.DATE,
     val sortDirection: SortDirection = SortDirection.DESC,
+    val selectedDateFilter: LocalDate? = null,
+    val ratingOperator: String = ">=",
+    val ratingValue: Int = 4,
+    val isRatingFilterActive: Boolean = false,
     val selectedGroups: List<MediaGroup> = emptyList(),
     val showDeleteConfirmDialog: Boolean = false,
     val showTrashScreen: Boolean = false,
@@ -127,8 +135,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             ) { treeUriStr, primaryExts, rawExts ->
                 Triple(treeUriStr, primaryExts, rawExts)
             }.collect { (treeUriStr, primaryExts, rawExts) ->
-                val treeUri = treeUriStr?.let { Uri.parse(it) }
-                _uiState.update { it.copy(treeUri = treeUri) }
+                val context = getApplication<Application>()
+                val persistedPermissions = context.contentResolver.persistedUriPermissions
+                val effectiveUriStr = treeUriStr ?: persistedPermissions.firstOrNull()?.uri?.toString()
+
+                if (effectiveUriStr != null && treeUriStr == null) {
+                    settingsRepository.saveTreeUri(effectiveUriStr)
+                }
+
+                val treeUri = effectiveUriStr?.let { Uri.parse(it) }
+                _uiState.update { it.copy(treeUri = treeUri, isInitialized = true) }
                 loadRootFolders()
                 if (treeUri != null) {
                     loadMediaGroups(treeUri, primaryExts, rawExts)
@@ -221,8 +237,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isLoading = false,
-                    errorMessage = null
+                    isLoading = true,
+                    rawMediaGroups = emptyList(),
+                    mediaGroups = emptyList(),
+                    selectedGroups = emptyList(),
+                    errorMessage = null,
+                    loadingMessage = "Scanning files..."
                 )
             }
             try {
@@ -329,6 +349,41 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         setSortDirection(newDir)
     }
 
+    /** 日付フィルターを設定します */
+    fun setDateFilter(date: LocalDate?) {
+        _uiState.update { state ->
+            val processed = applyFilterAndSort(state.rawMediaGroups, state.filterOption, state.sortField, state.sortDirection, date, state.ratingOperator, state.ratingValue, state.isRatingFilterActive)
+            state.copy(selectedDateFilter = date, mediaGroups = processed)
+        }
+    }
+
+    /** 評価フィルターを設定します */
+    fun setRatingFilter(operator: String, value: Int, isActive: Boolean) {
+        _uiState.update { state ->
+            val processed = applyFilterAndSort(
+                state.rawMediaGroups,
+                state.filterOption,
+                state.sortField,
+                state.sortDirection,
+                state.selectedDateFilter,
+                operator,
+                value,
+                isActive
+            )
+            state.copy(
+                ratingOperator = operator,
+                ratingValue = value,
+                isRatingFilterActive = isActive,
+                mediaGroups = processed
+            )
+        }
+    }
+
+    /** 評価フィルターを解除します */
+    fun clearRatingFilter() {
+        setRatingFilter(">=", 4, false)
+    }
+
     private fun getGallerySort(field: SortField, direction: SortDirection): GallerySort {
         return when (field) {
             SortField.DATE -> if (direction == SortDirection.DESC) GallerySort.DATE_DESC else GallerySort.DATE_ASC
@@ -354,7 +409,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             GallerySort.RATING_DESC -> SortField.RATING to SortDirection.DESC
             GallerySort.RATING_ASC -> SortField.RATING to SortDirection.ASC
         }
-        return applyFilterAndSort(groups, filter, field, dir)
+        return applyFilterAndSort(groups, filter, field, dir, _uiState.value.selectedDateFilter, _uiState.value.ratingOperator, _uiState.value.ratingValue, _uiState.value.isRatingFilterActive)
     }
 
     /** フィルタおよびソート処理を適用します */
@@ -362,19 +417,42 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         groups: List<MediaGroup>,
         filter: GalleryFilter,
         field: SortField,
-        direction: SortDirection
+        direction: SortDirection,
+        dateFilter: LocalDate? = _uiState.value.selectedDateFilter,
+        ratingOp: String = _uiState.value.ratingOperator,
+        ratingVal: Int = _uiState.value.ratingValue,
+        isRatingActive: Boolean = _uiState.value.isRatingFilterActive
     ): List<MediaGroup> {
-        val filtered = when (filter) {
+        val filtered1 = when (filter) {
             GalleryFilter.ALL -> groups
             GalleryFilter.PHOTOS_ONLY -> groups.filter { !it.isVideo }
             GalleryFilter.VIDEOS_ONLY -> groups.filter { it.isVideo }
             GalleryFilter.RAW_AVAILABLE -> groups.filter { it.hasRaw }
-            GalleryFilter.RATING_5 -> groups.filter { it.rating == 5 }
-            GalleryFilter.RATING_4_PLUS -> groups.filter { it.rating >= 4 }
-            GalleryFilter.RATING_3_PLUS -> groups.filter { it.rating >= 3 }
-            GalleryFilter.RATING_2_PLUS -> groups.filter { it.rating >= 2 }
-            GalleryFilter.RATING_1_PLUS -> groups.filter { it.rating >= 1 }
-            GalleryFilter.UNRATED -> groups.filter { it.rating == 0 }
+            else -> groups
+        }
+
+        val filtered2 = if (isRatingActive) {
+            when (ratingOp) {
+                "=" -> filtered1.filter { it.rating == ratingVal }
+                ">=" -> filtered1.filter { it.rating >= ratingVal }
+                "<=" -> filtered1.filter { it.rating <= ratingVal }
+                else -> filtered1
+            }
+        } else {
+            filtered1
+        }
+
+        val filtered = if (dateFilter != null) {
+            filtered2.filter { group ->
+                if (group.lastModified > 0) {
+                    val groupDate = Instant.ofEpochMilli(group.lastModified)
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalDate()
+                    groupDate == dateFilter
+                } else false
+            }
+        } else {
+            filtered2
         }
 
         return when (field) {
