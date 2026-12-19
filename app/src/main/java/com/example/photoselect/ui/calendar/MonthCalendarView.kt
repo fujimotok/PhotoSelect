@@ -43,9 +43,9 @@ fun MonthCalendarView(
         if (selectedDate != null) {
             currentYearMonth = YearMonth.from(selectedDate)
         } else if (mediaGroups.isNotEmpty() && currentYearMonth == YearMonth.now()) {
-            val latestGroup = mediaGroups.maxByOrNull { it.lastModified }
-            if (latestGroup != null && latestGroup.lastModified > 0) {
-                val latestDate = Instant.ofEpochMilli(latestGroup.lastModified)
+            val latestGroup = mediaGroups.maxByOrNull { it.captureTime }
+            if (latestGroup != null && latestGroup.captureTime > 0) {
+                val latestDate = Instant.ofEpochMilli(latestGroup.captureTime)
                     .atZone(ZoneId.systemDefault())
                     .toLocalDate()
                 currentYearMonth = YearMonth.from(latestDate)
@@ -56,8 +56,8 @@ fun MonthCalendarView(
     // Map of dates that have media
     val mediaDates = remember(mediaGroups) {
         mediaGroups.mapNotNull { group ->
-            if (group.lastModified > 0) {
-                Instant.ofEpochMilli(group.lastModified)
+            if (group.captureTime > 0) {
+                Instant.ofEpochMilli(group.captureTime)
                     .atZone(ZoneId.systemDefault())
                     .toLocalDate()
             } else null

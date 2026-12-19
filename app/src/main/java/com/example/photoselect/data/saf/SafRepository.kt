@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.example.photoselect.data.db.MediaCacheRepository
 import com.example.photoselect.data.exif.ExifReader
 import com.example.photoselect.data.exif.XmpWriter
 import com.example.photoselect.data.model.MediaFile
@@ -34,6 +35,126 @@ class SafRepository {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    /**
+     * SQLite キャッシュデータベースを活用して、超高速にメディアグループを読み込み・同期します。
+     */
+    suspend fun loadMediaGroupsWithCache(
+        context: Context,
+        treeUri: Uri,
+        primaryExtensions: Set<String>,
+        rawExtensions: Set<String>,
+        cacheRepo: MediaCacheRepository,
+        onProgress: (Int, Float) -> Unit = { _, _ -> },
+        onBatchLoaded: (List<MediaGroup>) -> Unit = {}
+    ): List<MediaGroup> = withContext(Dispatchers.IO) {
+        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext emptyList()
+        val treeUriStr = treeUri.toString()
+
+        // 1. 高速な差分比較用の全 URI -> CacheMeta マップを取得
+        val cacheMap = cacheRepo.getCacheMetaMap(treeUriStr)
+
+        // 2. SAF ディレクトリの高速スキャン
+        val mediaFiles = mutableListOf<MediaFile>()
+        scanDocumentDirectory(rootDoc, mediaFiles, skipTrash = true, onProgress = { count ->
+            val scanProgress = (1f - (1f / (1f + count * 0.05f))) * 0.3f
+            onProgress(count, scanProgress.coerceIn(0f, 0.3f))
+        })
+
+        // 削除されたファイルのクリーンアップ
+        val currentUriStrings = mediaFiles.mapNotNull { it.uri?.toString() }.toSet()
+        val deletedUris = cacheMap.keys.filter { !currentUriStrings.contains(it) }.map { Uri.parse(it) }
+        if (deletedUris.isNotEmpty()) {
+            cacheRepo.deleteByUris(deletedUris)
+        }
+
+        // 3. メディアグループ構築＆差分更新（変更のないファイルは EXIF パースをスキップして高速化）
+        val groupsByBaseName = linkedMapOf<String, MutableList<MediaFile>>()
+        for (file in mediaFiles) {
+            val baseName = getBaseName(file.name)
+            groupsByBaseName.getOrPut(baseName) { mutableListOf() }.add(file)
+        }
+
+        val finalGroups = mutableListOf<MediaGroup>()
+        val totalGroups = groupsByBaseName.size
+        var processedCount = 0
+
+        val newOrModifiedGroupsToSave = mutableListOf<MediaGroup>()
+
+        for ((baseName, files) in groupsByBaseName) {
+            var primary: MediaFile? = null
+            var raw: MediaFile? = null
+            var video: MediaFile? = null
+            val others = mutableListOf<MediaFile>()
+
+            for (file in files) {
+                val ext = file.extension.uppercase()
+                if (primaryExtensions.contains(ext) && primary == null) {
+                    primary = file
+                } else if (rawExtensions.contains(ext) && raw == null) {
+                    raw = file
+                } else if (MediaGroup.isVideoExtension(ext) && video == null) {
+                    video = file
+                } else {
+                    others.add(file)
+                }
+            }
+
+            val targetFile = primary ?: raw ?: video
+            val targetUriStr = targetFile?.uri?.toString()
+            val cachedMeta = targetUriStr?.let { cacheMap[it] }
+
+            val (rating, exifDateTime) = if (cachedMeta != null &&
+                cachedMeta.size == targetFile.size &&
+                cachedMeta.lastModified == targetFile.lastModified
+            ) {
+                // キャッシュヒット: EXIF I/O をスキップ (0ms)
+                cachedMeta.rating to cachedMeta.exifDateTime
+            } else {
+                // 新規または更新されたファイル: EXIF パース
+                val tempGroup = MediaGroup(baseName, primary, raw, video, others)
+                val exifMeta = ExifReader.readExif(context, tempGroup)
+                val exifDt = targetFile?.uri?.let { ExifReader.readCaptureTimeFromUri(context, it) }
+                exifMeta.rating to exifDt
+            }
+
+            val group = MediaGroup(
+                baseName = baseName,
+                primaryFile = primary,
+                rawFile = raw,
+                videoFile = video,
+                otherFiles = others,
+                rating = rating,
+                exifDateTime = exifDateTime
+            )
+
+            finalGroups.add(group)
+            if (cachedMeta == null || cachedMeta.size != targetFile?.size || cachedMeta.lastModified != targetFile?.lastModified) {
+                newOrModifiedGroupsToSave.add(group)
+            }
+
+            processedCount++
+            val syncProgress = 0.3f + (0.7f * (processedCount.toFloat() / totalGroups.toFloat()))
+            onProgress(mediaFiles.size, syncProgress.coerceIn(0.3f, 0.99f))
+
+            // 段階的なプログレッシブ更新バッチ
+            if (processedCount % 40 == 0 || processedCount == totalGroups) {
+                yield()
+                onBatchLoaded(finalGroups.sortedByDescending { it.captureTime })
+            }
+        }
+
+        // 新規・変更されたグループを SQLite にバッチ保存
+        if (newOrModifiedGroupsToSave.isNotEmpty()) {
+            cacheRepo.saveMediaGroups(treeUriStr, newOrModifiedGroupsToSave)
+        }
+
+        val sortedFinal = finalGroups.sortedByDescending { it.captureTime }
+        onProgress(mediaFiles.size, 1.0f)
+        onBatchLoaded(sortedFinal)
+
+        return@withContext sortedFinal
     }
 
     /**
@@ -128,17 +249,19 @@ class SafRepository {
                 otherFiles = others
             )
 
-            // EXIF から Rating を読み込み
-            val rating = ExifReader.readExif(context, tempGroup).rating
+            // EXIF から Rating および 撮影日時 (exifDateTime) を読み込み
+            val exifMeta = ExifReader.readExif(context, tempGroup)
+            val rating = exifMeta.rating
+            val exifDateTime = tempGroup.displayUri?.let { ExifReader.readCaptureTimeFromUri(context, it) }
 
-            result.add(tempGroup.copy(rating = rating))
+            result.add(tempGroup.copy(rating = rating, exifDateTime = exifDateTime))
         }
 
         return result
     }
 
     /**
-     * グループ化したメディア群を最終更新日時の降順でソートします。
+     * グループ化したメディア群を撮影日時の降順でソートします。
      */
     private fun buildMediaGroupsSorted(
         context: Context,
@@ -146,7 +269,7 @@ class SafRepository {
         primaryExtensions: Set<String>,
         rawExtensions: Set<String>
     ): List<MediaGroup> {
-        return buildMediaGroupsUnsorted(context, mediaFiles, primaryExtensions, rawExtensions).sortedByDescending { it.lastModified }
+        return buildMediaGroupsUnsorted(context, mediaFiles, primaryExtensions, rawExtensions).sortedByDescending { it.captureTime }
     }
 
     /**

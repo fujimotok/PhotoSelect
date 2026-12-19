@@ -21,7 +21,11 @@ data class MediaGroup(
     val videoFile: MediaFile? = null,
     val otherFiles: List<MediaFile> = emptyList(),
     val rating: Int = 0,
+    val exifDateTime: Long? = null
 ) {
+    /** 撮影日時（EXIF撮影日時、無ければファイル最終更新日時） */
+    val captureTime: Long
+        get() = if (exifDateTime != null && exifDateTime > 0) exifDateTime else lastModified
     /** RAWファイルがペアとして存在するかどうか */
     val hasRaw: Boolean
         get() = rawFile != null

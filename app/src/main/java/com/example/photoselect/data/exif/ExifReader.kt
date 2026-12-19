@@ -7,6 +7,8 @@ import androidx.exifinterface.media.ExifInterface
 import com.example.photoselect.data.model.MediaGroup
 import java.io.File
 import java.io.InputStream
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 /**
  * [ExifInterface] を使用して画像や各種メディアファイルの EXIF メタデータを解析するユーティリティオブジェクト
@@ -24,6 +26,37 @@ object ExifReader {
         val targetFile = group.primaryFile ?: group.rawFile ?: group.videoFile ?: return ExifMetadata()
         val uri = targetFile.uri ?: return ExifMetadata()
         return readExifFromUri(context, uri)
+    }
+
+    /**
+     * 指定された [Uri] から EXIF 撮影日時（エポックミリ秒）を取得します。取得できない場合は null を返します。
+     */
+    fun readCaptureTimeFromUri(context: Context, uri: Uri): Long? {
+        return try {
+            val scheme = uri.scheme
+            val path = uri.path
+            val inputStream: InputStream? = if ((scheme == "file" || scheme == null) && path != null && File(path).exists()) {
+                File(path).inputStream()
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            inputStream?.use { stream ->
+                val exif = ExifInterface(stream)
+                val dateStr = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+                if (dateStr != null) {
+                    try {
+                        val sdf = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
+                        sdf.parse(dateStr)?.time
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**

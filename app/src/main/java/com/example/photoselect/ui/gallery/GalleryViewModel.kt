@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.photoselect.data.db.MediaCacheRepository
 import com.example.photoselect.data.model.MediaGroup
 import com.example.photoselect.data.saf.SafRepository
 import com.example.photoselect.data.settings.SettingsRepository
@@ -122,6 +123,7 @@ data class GalleryUiState(
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepository = SettingsRepository(application)
     private val safRepository = SafRepository()
+    private val cacheRepository = MediaCacheRepository(application)
 
     private val _uiState = MutableStateFlow(GalleryUiState())
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
@@ -235,27 +237,46 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     /** 指定フォルダを走査してメディアグループを作成し、進捗およびプログレッシブ更新を行います */
     private fun loadMediaGroups(treeUri: Uri, primaryExts: Set<String>, rawExts: Set<String>) {
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isLoading = true,
-                    rawMediaGroups = emptyList(),
-                    mediaGroups = emptyList(),
-                    selectedGroups = emptyList(),
-                    errorMessage = null,
-                    loadingMessage = "Scanning files..."
-                )
+            val treeUriStr = treeUri.toString()
+
+            // 1. SQLite キャッシュからの即時ロード (所要時間 < 15ms)
+            val cachedGroups = cacheRepository.getCachedMediaGroups(treeUriStr, primaryExts, rawExts)
+            if (cachedGroups.isNotEmpty()) {
+                val processed = applyFilterAndSort(cachedGroups, _uiState.value.filterOption, _uiState.value.sortOption)
+                _uiState.update {
+                    it.copy(
+                        rawMediaGroups = cachedGroups,
+                        mediaGroups = processed,
+                        isLoading = false,
+                        loadingProgress = 1f,
+                        loadingMessage = "Complete"
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isLoading = true,
+                        rawMediaGroups = emptyList(),
+                        mediaGroups = emptyList(),
+                        selectedGroups = emptyList(),
+                        errorMessage = null,
+                        loadingMessage = "Scanning files..."
+                    )
+                }
             }
+
+            // 2. バックグラウンド差分同期 & プログレッシブ更新
             try {
-                val groups = safRepository.loadMediaGroups(
+                val groups = safRepository.loadMediaGroupsWithCache(
                     getApplication(),
                     treeUri,
                     primaryExts,
                     rawExts,
-                    onProgress = { count ->
-                        val progress = 1f - (1f / (1f + count * 0.05f))
+                    cacheRepository,
+                    onProgress = { count, progress ->
                         _uiState.update { state ->
                             state.copy(
-                                loadingProgress = progress.coerceIn(0f, 0.95f),
+                                loadingProgress = progress,
                                 loadingMessage = "Scanning files... ($count found)"
                             )
                         }
@@ -444,8 +465,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         val filtered = if (dateFilter != null) {
             filtered2.filter { group ->
-                if (group.lastModified > 0) {
-                    val groupDate = Instant.ofEpochMilli(group.lastModified)
+                if (group.captureTime > 0) {
+                    val groupDate = Instant.ofEpochMilli(group.captureTime)
                         .atZone(ZoneId.systemDefault())
                         .toLocalDate()
                     groupDate == dateFilter
@@ -458,9 +479,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         return when (field) {
             SortField.DATE -> {
                 if (direction == SortDirection.DESC) {
-                    filtered.sortedWith(compareByDescending<MediaGroup> { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+                    filtered.sortedWith(compareByDescending<MediaGroup> { it.captureTime }.thenBy(naturalComparator) { it.baseName })
                 } else {
-                    filtered.sortedWith(compareBy<MediaGroup> { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+                    filtered.sortedWith(compareBy<MediaGroup> { it.captureTime }.thenBy(naturalComparator) { it.baseName })
                 }
             }
             SortField.NAME -> {
@@ -479,9 +500,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
             SortField.RATING -> {
                 if (direction == SortDirection.DESC) {
-                    filtered.sortedWith(compareByDescending<MediaGroup> { it.rating }.thenByDescending { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+                    filtered.sortedWith(compareByDescending<MediaGroup> { it.rating }.thenByDescending { it.captureTime }.thenBy(naturalComparator) { it.baseName })
                 } else {
-                    filtered.sortedWith(compareBy<MediaGroup> { it.rating }.thenBy { it.lastModified }.thenBy(naturalComparator) { it.baseName })
+                    filtered.sortedWith(compareBy<MediaGroup> { it.rating }.thenBy { it.captureTime }.thenBy(naturalComparator) { it.baseName })
                 }
             }
         }
@@ -533,6 +554,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             val context = getApplication<Application>()
             val success = safRepository.updateGroupRating(context, group, rating)
             if (success) {
+                val currentTreeUriStr = uiState.value.treeUri?.toString()
+                if (currentTreeUriStr != null) {
+                    cacheRepository.updateGroupRating(currentTreeUriStr, group.baseName, rating)
+                }
                 _uiState.update { state ->
                     val updatedRaw = state.rawMediaGroups.map { item ->
                         if (item.baseName == group.baseName) {
